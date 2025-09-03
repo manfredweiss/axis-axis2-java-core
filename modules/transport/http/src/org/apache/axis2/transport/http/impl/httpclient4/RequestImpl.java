@@ -18,15 +18,6 @@
  */
 package org.apache.axis2.transport.http.impl.httpclient4;
 
-import java.io.IOException;
-import java.io.InputStream;
-import java.net.URISyntaxException;
-import java.net.URL;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-
 import org.apache.axiom.mime.Header;
 import org.apache.axis2.AxisFault;
 import org.apache.axis2.context.MessageContext;
@@ -56,11 +47,20 @@ import org.apache.http.client.protocol.HttpClientContext;
 import org.apache.http.impl.client.BasicCredentialsProvider;
 import org.apache.http.util.EntityUtils;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.URISyntaxException;
+import java.net.URL;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
 final class RequestImpl implements Request {
     private static final String[] COOKIE_HEADER_NAMES = { HTTPConstants.HEADER_SET_COOKIE, HTTPConstants.HEADER_SET_COOKIE2 };
-    
+
     private static final Log log = LogFactory.getLog(RequestImpl.class);
-    
+
     private final HttpClient httpClient;
     private final MessageContext msgContext;
     private final URL url;
@@ -71,7 +71,7 @@ final class RequestImpl implements Request {
     private HttpResponse response;
 
     RequestImpl(HttpClient httpClient, MessageContext msgContext, final String methodName, URL url,
-            AxisRequestEntity requestEntity) throws AxisFault {
+                AxisRequestEntity requestEntity) throws AxisFault {
         this.httpClient = httpClient;
         this.msgContext = msgContext;
         this.url = url;
@@ -187,8 +187,15 @@ final class RequestImpl implements Request {
     @Override
     public InputStream getResponseContent() throws IOException {
         HttpEntity entity = response.getEntity();
-        return entity == null ? null : entity.getContent();
+        if (entity == null) {
+            return null;
+        }
+        if (this.msgContext.isDoingMTOM()) {
+            return new UnlimitedChunkedInputStream(entity.getContent(), 8192);
+        }
+        return entity.getContent();
     }
+
 
     @Override
     public void execute() throws IOException {
@@ -197,7 +204,7 @@ final class RequestImpl implements Request {
         // add compression headers if needed
         if (msgContext.isPropertyTrue(HTTPConstants.MC_ACCEPT_GZIP)) {
             method.addHeader(HTTPConstants.HEADER_ACCEPT_ENCODING,
-                             HTTPConstants.COMPRESSION_GZIP);
+                HTTPConstants.COMPRESSION_GZIP);
         }
 
         String cookiePolicy = (String) msgContext.getProperty(HTTPConstants.COOKIE_POLICY);
@@ -290,7 +297,7 @@ final class RequestImpl implements Request {
                 credsProvider.setCredentials(new AuthScope(AuthScope.ANY), creds);
             }
         }
-        
+
         /* Customizing the priority Order */
         List schemes = authenticator.getAuthSchemes();
         if (schemes != null && schemes.size() > 0) {
