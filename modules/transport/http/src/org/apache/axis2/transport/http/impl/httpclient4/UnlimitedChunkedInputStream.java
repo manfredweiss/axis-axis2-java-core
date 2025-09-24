@@ -1,18 +1,16 @@
+/**
+ *
+ */
 package org.apache.axis2.transport.http.impl.httpclient4;
-
-
-import java.io.IOException;
-import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
-import java.util.concurrent.BlockingQueue;
-import java.util.concurrent.LinkedBlockingQueue;
 
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 
-/**
- *
- */
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.LinkedBlockingQueue;
+
 public class UnlimitedChunkedInputStream extends InputStream {
 
 	private static final Log log = LogFactory.getLog(UnlimitedChunkedInputStream.class);
@@ -20,7 +18,6 @@ public class UnlimitedChunkedInputStream extends InputStream {
 	private final InputStream source;
 	private final BlockingQueue<byte[]> queue = new LinkedBlockingQueue<>();
 	private volatile boolean closed = false;
-
 
 	private byte[] currentChunk = null;
 	private int chunkPos = 0, chunkLen = 0;
@@ -40,19 +37,26 @@ public class UnlimitedChunkedInputStream extends InputStream {
 			int n;
 			while ((n = source.read(buf)) != -1) {
 				byte[] chunk = (n == buf.length) ? buf.clone() : java.util.Arrays.copyOf(buf, n);
-				if (log.isTraceEnabled()) {
-					log.trace("Bytes read: " + n + " bytes");
-					log.trace("Chunk read: " + new String(chunk, StandardCharsets.UTF_8));
+				synchronized (queue) {
+					queue.put(chunk);
+					queue.notifyAll();
 				}
-				queue.put(chunk);
 			}
 		} catch (IOException | InterruptedException ignored) {
-			log.error(ignored.getMessage(), ignored);
+			log.error(ignored, ignored);
 		} finally {
 			try {
-				queue.put(EOF_MARKER);
+				log.trace("EOF");
+				synchronized (queue) {
+					queue.put(EOF_MARKER);
+					queue.notifyAll();
+				}
 			} catch (InterruptedException ignored) {}
-			close();
+			try {
+				this.close();
+			} catch (IOException e) {
+				//ignore
+			}
 		}
 	}
 
@@ -85,7 +89,19 @@ public class UnlimitedChunkedInputStream extends InputStream {
 	private boolean ensureChunk() throws IOException {
 		while (currentChunk == null || chunkPos >= chunkLen) {
 			try {
-				currentChunk = queue.take();
+				synchronized (queue) {
+					log.trace("Queue Lenght: " + queue.size());
+					while (queue.isEmpty() && !closed) {
+						queue.wait(1000);
+					}
+					if (closed && queue.isEmpty()) {
+						return false;
+					}
+					currentChunk = queue.take();
+				}
+				if (currentChunk == null) {
+					log.trace("NULL");
+				}
 				if (currentChunk == EOF_MARKER) {
 					currentChunk = null;
 					return false;
@@ -110,14 +126,14 @@ public class UnlimitedChunkedInputStream extends InputStream {
 	}
 
 	@Override
-	public void close() {
-		log.info("Closing unlimited chunked stream");
-		closed = true;
-		try {
+	public void close() throws IOException {
+		synchronized (queue) {
+			log.trace("close()");
+			closed = true;
 			source.close();
-		} catch (IOException e) {
-			//ignored
+			queue.notifyAll();
 		}
+
 	}
 
 }
